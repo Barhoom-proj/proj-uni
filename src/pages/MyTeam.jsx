@@ -1,22 +1,274 @@
-import React from 'react';
-import { useLocation } from 'react-router-dom';
-import { Download, Search, UserPlus, UsersRound, CalendarCheck2, Clock3, XCircle } from 'lucide-react';
-import { useDemo } from '../context/DemoContext.jsx';
-import { todayISO } from '../data/demo.js';
-import { Avatar, Card, SectionTitle, StatCard, StatusPill } from '../components/UI.jsx';
+import React from "react";
+import { Link, useLocation } from "react-router-dom";
+import {
+  CalendarCheck2, Clock3, Search, UsersRound,
+  UserRoundCheck, UserRoundX, RefreshCw, Pencil, Save, X
+} from "lucide-react";
+import { Avatar, Card, SectionTitle, StatCard, StatusPill } from "../components/UI.jsx";
+import { getManagerDailyAttendance } from "../services/dailyAttendanceApi.js";
+import {
+  getEmployees,
+  updateEmployee,
+  setEmployeeAccess
+} from "../services/employeeManagementApi.js";
 
-export default function MyTeam(){
-  const {employees,attendance,notify}=useDemo();
-  const location=useLocation();
-  const [search,setSearch]=React.useState(new URLSearchParams(location.search).get('q')||'');
-  React.useEffect(()=>{setSearch(new URLSearchParams(location.search).get('q')||'');},[location.search]);
-  const [department,setDepartment]=React.useState('All');
-  const [status,setStatus]=React.useState('All');
-  const today=attendance.filter(r=>r.date===todayISO());
-  const getStatus=id=>today.find(r=>r.employeeId===id)?.status||'No Record';
-  const matching=employees.filter(e=>(e.name.toLowerCase().includes(search.toLowerCase())||e.id.toLowerCase().includes(search.toLowerCase()))&&(department==='All'||e.department===department)&&(status==='All'||getStatus(e.id)===status));
-  const departments=[...new Set(employees.map(e=>e.department))];
-  return <><div className="page-heading"><div><span className="eyebrow">TEAM MANAGEMENT</span><h1>My Team</h1><p>View team members, work schedules, and today's attendance status.</p></div><button className="btn btn-primary" onClick={()=>notify('Adding employees requires a real manager API and authorization.')}><UserPlus size={17}/> Add Employee</button></div>
-  <div className="stat-grid four"><StatCard label="Total Employees" value={employees.length} icon={UsersRound}/><StatCard label="Present Today" value={employees.filter(e=>getStatus(e.id)==='Present').length} icon={CalendarCheck2} tone="green"/><StatCard label="Late Today" value={employees.filter(e=>getStatus(e.id)==='Late').length} icon={Clock3} tone="amber"/><StatCard label="Absent / No Record" value={employees.filter(e=>!['Present','Late'].includes(getStatus(e.id))).length} icon={XCircle} tone="red"/></div>
-  <Card><div className="filters"><div className="field grow"><label htmlFor="team-search">Search team</label><div className="search-input"><Search size={17}/><input id="team-search" placeholder="Name or employee ID..." value={search} onChange={e=>setSearch(e.target.value)}/></div></div><div className="field"><label htmlFor="team-dept">Department</label><select id="team-dept" value={department} onChange={e=>setDepartment(e.target.value)}><option>All</option>{departments.map(d=><option key={d}>{d}</option>)}</select></div><div className="field"><label htmlFor="team-status">Status</label><select id="team-status" value={status} onChange={e=>setStatus(e.target.value)}><option>All</option><option>Present</option><option>Late</option><option>Absent</option><option>No Record</option></select></div></div><div className="table-wrap"><table className="data-table"><thead><tr><th>Employee</th><th>Employee ID</th><th>Department</th><th>Job Title</th><th>Today</th></tr></thead><tbody>{matching.map(e=><tr key={e.id}><td><div className="person-cell"><Avatar name={e.name} size="sm"/><strong>{e.name}</strong></div></td><td>{e.id}</td><td>{e.department}</td><td>{e.position}</td><td><StatusPill status={getStatus(e.id)}/></td></tr>)}</tbody></table>{matching.length===0&&<p className="empty-message">No employees match your filters.</p>}</div><p className="footnote">Showing {matching.length} of {employees.length} demo employees.</p></Card></>;
+function todayBahrain() {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Bahrain", year: "numeric", month: "2-digit", day: "2-digit"
+    }).formatToParts(new Date()).map(({ type, value }) => [type, value])
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+export default function MyTeam() {
+  const location = useLocation();
+  const [search, setSearch] = React.useState(
+    new URLSearchParams(location.search).get("q") || ""
+  );
+  const [department, setDepartment] = React.useState("All");
+  const [accountFilter, setAccountFilter] = React.useState("All");
+  const [employees, setEmployees] = React.useState([]);
+  const [daily, setDaily] = React.useState([]);
+  const [loading, setLoading] = React.useState(true);
+  const [busyId, setBusyId] = React.useState(null);
+  const [error, setError] = React.useState("");
+  const [message, setMessage] = React.useState("");
+  const [refresh, setRefresh] = React.useState(0);
+  const [editing, setEditing] = React.useState(null);
+  const [fullName, setFullName] = React.useState("");
+  const [newDepartment, setNewDepartment] = React.useState("");
+
+  React.useEffect(() => {
+    setSearch(new URLSearchParams(location.search).get("q") || "");
+  }, [location.search]);
+
+  React.useEffect(() => {
+    let active = true;
+    async function load() {
+      setLoading(true);
+      setError("");
+      try {
+        const [staff, status] = await Promise.all([
+          getEmployees(),
+          getManagerDailyAttendance(todayBahrain())
+        ]);
+        if (!active) return;
+        setEmployees(staff);
+        setDaily(status.employees);
+      } catch (err) {
+        if (active) setError(err.message || "Unable to load employees.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    load();
+    return () => { active = false; };
+  }, [refresh]);
+
+  const statusById = new Map(daily.map(item => [Number(item.employeeId), item.status]));
+  const departments = [...new Set(employees.map(e => e.department).filter(Boolean))].sort();
+  const filtered = employees.filter(e => {
+    const term = search.trim().toLowerCase();
+    return (
+      (!term || [e.employeeName, e.email, String(e.employeeId), e.department]
+        .some(value => String(value || "").toLowerCase().includes(term))) &&
+      (department === "All" || e.department === department) &&
+      (accountFilter === "All" || e.accountStatus === accountFilter)
+    );
+  });
+
+  const activeCount = employees.filter(e => e.accountStatus === "Active").length;
+  const disabledCount = employees.filter(e => e.accountStatus === "Disabled").length;
+  const presentCount = daily.filter(e => e.status === "Present").length;
+  const lateCount = daily.filter(e => e.status === "Late").length;
+
+  function beginEdit(employee) {
+    setEditing(employee.employeeId);
+    setFullName(employee.employeeName);
+    setNewDepartment(employee.department || "");
+    setError("");
+    setMessage("");
+  }
+
+  async function saveEdit(id) {
+    setBusyId(id);
+    setError("");
+    setMessage("");
+    try {
+      await updateEmployee(id, { fullName, department: newDepartment });
+      setEmployees(await getEmployees());
+      setEditing(null);
+      setMessage("Employee details saved.");
+    } catch (err) {
+      setError(err.message || "Unable to save employee details.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function changeAccess(employee) {
+    const enable = employee.accountStatus === "Disabled";
+    if (!window.confirm(
+      `${enable ? "Enable" : "Disable"} sign-in for ${employee.employeeName}?`
+    )) return;
+    setBusyId(employee.employeeId);
+    setError("");
+    setMessage("");
+    try {
+      await setEmployeeAccess(employee.cognitoSub, enable);
+      setEmployees(await getEmployees());
+      setMessage(`Account ${enable ? "enabled" : "disabled"} successfully.`);
+    } catch (err) {
+      setError(err.message || "Unable to change account access.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <span className="eyebrow">TEAM MANAGEMENT</span>
+          <h1>My Team</h1>
+          <p>Manage real employee details and Cognito account access.</p>
+        </div>
+        <Link to="/manager/schedules" className="btn btn-outline">
+          <CalendarCheck2 size={17} /> Work Schedules
+        </Link>
+      </div>
+
+      <div className="stat-grid four">
+        <StatCard label="Total Employees" value={employees.length} icon={UsersRound} tone="blue" />
+        <StatCard label="Active Accounts" value={activeCount} icon={UserRoundCheck} tone="green" />
+        <StatCard label="Disabled Accounts" value={disabledCount} icon={UserRoundX} tone="red" />
+        <StatCard label="Late Today" value={lateCount} icon={Clock3} tone="amber" />
+      </div>
+
+      <Card className="filter-card">
+        <div className="filters">
+          <div className="field grow">
+            <label htmlFor="team-search">Search team</label>
+            <div className="search-input">
+              <Search size={17} />
+              <input id="team-search" type="search" value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Name, email, employee ID or department" />
+            </div>
+          </div>
+          <div className="field">
+            <label htmlFor="team-dept">Department</label>
+            <select id="team-dept" value={department} onChange={e => setDepartment(e.target.value)}>
+              <option value="All">All departments</option>
+              {departments.map(d => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="team-account">Account</label>
+            <select id="team-account" value={accountFilter} onChange={e => setAccountFilter(e.target.value)}>
+              <option value="All">All statuses</option>
+              <option value="Active">Active</option>
+              <option value="Disabled">Disabled</option>
+              <option value="Not Linked">Not Linked</option>
+            </select>
+          </div>
+          <button type="button" className="btn btn-outline" disabled={loading || busyId !== null}
+            onClick={() => setRefresh(v => v + 1)}>
+            <RefreshCw size={16} /> Refresh
+          </button>
+        </div>
+      </Card>
+
+      <Card>
+        <SectionTitle icon={UsersRound}>Registered Employees</SectionTitle>
+        {error && <p role="alert" style={{ color: "#c62828" }}>{error}</p>}
+        {message && <p role="status" style={{ color: "#167d46" }}>{message}</p>}
+        {loading ? <p>Loading employees from AWS...</p> : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Employee</th><th>Email</th><th>Department</th>
+                  <th>Account</th><th>Today</th><th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map(employee => {
+                  const busy = busyId === employee.employeeId;
+                  const isEditing = editing === employee.employeeId;
+                  return (
+                    <tr key={employee.employeeId}>
+                      <td>
+                        {isEditing ? (
+                          <input aria-label="Employee name" value={fullName}
+                            onChange={e => setFullName(e.target.value)} maxLength={150} />
+                        ) : (
+                          <div className="person-cell">
+                            <Avatar name={employee.employeeName} size="sm" />
+                            <strong>{employee.employeeName}</strong>
+                          </div>
+                        )}
+                      </td>
+                      <td>{employee.email}</td>
+                      <td>
+                        {isEditing ? (
+                          <input aria-label="Department" value={newDepartment}
+                            onChange={e => setNewDepartment(e.target.value)} maxLength={100} />
+                        ) : (employee.department || "—")}
+                      </td>
+                      <td>{employee.accountStatus}</td>
+                      <td><StatusPill status={statusById.get(employee.employeeId) || "No Schedule"} /></td>
+                      <td>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          {isEditing ? (
+                            <>
+                              <button type="button" className="btn btn-primary btn-tiny"
+                                disabled={busy} onClick={() => saveEdit(employee.employeeId)}>
+                                <Save size={14} /> Save
+                              </button>
+                              <button type="button" className="btn btn-outline btn-tiny"
+                                disabled={busy} onClick={() => setEditing(null)}>
+                                <X size={14} /> Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button type="button" className="btn btn-outline btn-tiny"
+                                disabled={busyId !== null} onClick={() => beginEdit(employee)}>
+                                <Pencil size={14} /> Edit
+                              </button>
+                              {employee.accountStatus !== "Not Linked" && (
+                                <button type="button" className="btn btn-outline btn-tiny"
+                                  disabled={busyId !== null}
+                                  onClick={() => changeAccess(employee)}>
+                                  {employee.accountStatus === "Active" ? "Disable" : "Enable"}
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filtered.length === 0 && (
+                  <tr><td colSpan={6}>No employees match your filters.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="footnote">
+          {filtered.length} of {employees.length} registered employees.
+          Active/Disabled status comes from Cognito. Today's status comes from saved schedules and attendance.
+          {` ${presentCount} employee(s) checked in on time today.`}
+        </p>
+        <p className="footnote">
+          Name and department changes update MySQL. Email is read-only to avoid a mismatch with Cognito.
+          Disabling accounts does not delete past attendance records.
+        </p>
+      </Card>
+    </>
+  );
 }
