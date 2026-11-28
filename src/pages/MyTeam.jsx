@@ -2,14 +2,15 @@ import React from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   CalendarCheck2, Clock3, Search, UsersRound,
-  UserRoundCheck, UserRoundX, RefreshCw, Pencil, Save, X
+  UserRoundCheck, UserRoundX, RefreshCw, Pencil, Save, X, UserPlus
 } from "lucide-react";
-import { Avatar, Card, SectionTitle, StatCard, StatusPill } from "../components/UI.jsx";
+import { Avatar, Card, Dialog, SectionTitle, StatCard, StatusPill } from "../components/UI.jsx";
 import { getManagerDailyAttendance } from "../services/dailyAttendanceApi.js";
 import {
   getEmployees,
   updateEmployee,
-  setEmployeeAccess
+  setEmployeeAccess,
+  createEmployee
 } from "../services/employeeManagementApi.js";
 
 function todayBahrain() {
@@ -38,6 +39,11 @@ export default function MyTeam() {
   const [editing, setEditing] = React.useState(null);
   const [fullName, setFullName] = React.useState("");
   const [newDepartment, setNewDepartment] = React.useState("");
+  const [showAdd, setShowAdd] = React.useState(false);
+  const [addName, setAddName] = React.useState("");
+  const [addEmail, setAddEmail] = React.useState("");
+  const [addDepartment, setAddDepartment] = React.useState("");
+  const [adding, setAdding] = React.useState(false);
 
   React.useEffect(() => {
     setSearch(new URLSearchParams(location.search).get("q") || "");
@@ -107,6 +113,31 @@ export default function MyTeam() {
     }
   }
 
+  async function handleAddEmployee(event) {
+    event.preventDefault();
+    if (adding) return;
+    setAdding(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await createEmployee({
+        fullName: addName.trim(),
+        email: addEmail.trim(),
+        department: addDepartment.trim()
+      });
+      setShowAdd(false);
+      setAddName("");
+      setAddEmail("");
+      setAddDepartment("");
+      setMessage(response.message || "Employee created successfully.");
+      setRefresh(value => value + 1);
+    } catch (err) {
+      setError(err.message || "Unable to add employee.");
+    } finally {
+      setAdding(false);
+    }
+  }
+
   async function changeAccess(employee) {
     const enable = employee.accountStatus === "Disabled";
     if (!window.confirm(
@@ -134,10 +165,61 @@ export default function MyTeam() {
           <h1>My Team</h1>
           <p>Manage real employee details and Cognito account access.</p>
         </div>
-        <Link to="/manager/schedules" className="btn btn-outline">
-          <CalendarCheck2 size={17} /> Work Schedules
-        </Link>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <button type="button" className="btn btn-primary" onClick={() => {
+            setError("");
+            setMessage("");
+            setShowAdd(true);
+          }}>
+            <UserPlus size={17} /> Add Employee
+          </button>
+          <Link to="/manager/schedules" className="btn btn-outline">
+            <CalendarCheck2 size={17} /> Work Schedules
+          </Link>
+        </div>
       </div>
+
+      {showAdd && (
+        <Dialog title="Add Employee" onClose={() => { if (!adding) setShowAdd(false); }}>
+          <form onSubmit={handleAddEmployee} style={{ display: "grid", gap: 14 }}>
+            <div className="field">
+              <label htmlFor="add-employee-name">Full name</label>
+              <input id="add-employee-name" value={addName}
+                onChange={e => setAddName(e.target.value)}
+                minLength={2} maxLength={150} required disabled={adding}
+                placeholder="Employee full name" />
+            </div>
+            <div className="field">
+              <label htmlFor="add-employee-email">Work email</label>
+              <input id="add-employee-email" type="email" value={addEmail}
+                onChange={e => setAddEmail(e.target.value)}
+                maxLength={255} required disabled={adding}
+                placeholder="employee@example.com" />
+            </div>
+            <div className="field">
+              <label htmlFor="add-employee-department">Department</label>
+              <input id="add-employee-department" value={addDepartment}
+                onChange={e => setAddDepartment(e.target.value)}
+                maxLength={100} disabled={adding}
+                placeholder="IT Department" />
+            </div>
+            <p className="footnote">
+              Creating an employee sends a Cognito invitation email containing
+              sign-in instructions. Use a test email address you control first.
+            </p>
+            {error && <p role="alert" style={{ color: "#c62828" }}>{error}</p>}
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <button type="submit" className="btn btn-primary" disabled={adding}>
+                <UserPlus size={16} /> {adding ? "Creating..." : "Create Employee"}
+              </button>
+              <button type="button" className="btn btn-outline"
+                disabled={adding} onClick={() => setShowAdd(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
 
       <div className="stat-grid four">
         <StatCard label="Total Employees" value={employees.length} icon={UsersRound} tone="blue" />
