@@ -279,7 +279,9 @@ export default function ManagerDashboard() {
           <h1>
             Welcome back,{" "}
             <span className="accent">
-              {account?.displayName || "Manager"}!
+              
+             {account?.firstName || "Manager"}!
+
             </span>
           </h1>
 
