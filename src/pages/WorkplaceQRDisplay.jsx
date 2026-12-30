@@ -164,10 +164,12 @@ export default function WorkplaceQRDisplay() {
 
     void loadQRCode();
 
-    const refreshTimer = setInterval(
-      loadQRCode,
-      15000
-    );
+    
+const refreshTimer = setInterval(
+  loadQRCode,
+  55000
+);
+
 
     const countdownTimer = setInterval(
       () => setNow(Date.now()),
